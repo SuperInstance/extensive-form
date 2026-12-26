@@ -7,7 +7,7 @@ A pure-Rust library for **extensive-form games** with zero external dependencies
 - **Game trees** — Build arbitrary game trees with decision nodes, chance nodes, and terminal nodes
 - **Backward induction** — Solve finite games via backward induction
 - **Subgame perfect equilibrium (SPE)** — Find SPE via rollback
-- **Information sets** — Model imperfect information with information sets
+- **Information sets** — Describe imperfect information and check it against a tree. Games that need it are not solved
 - **Sequential move analysis** — Full support for multi-stage games
 
 ## Modules
@@ -16,22 +16,33 @@ A pure-Rust library for **extensive-form games** with zero external dependencies
 |---|---|
 | `tree` | Game tree construction and traversal |
 | `node` | Node types (decision, chance, terminal) |
-| `information` | Information sets for imperfect information |
+| `information` | Information sets (described and checked, not solved) |
 | `backward` | Backward induction solver |
 | `subgame` | Subgame perfect equilibrium |
 
 ## Quick Start
 
 ```rust
+use extensive_form::backward::{backward_induction, equilibrium_actions};
 use extensive_form::tree::GameTree;
-use extensive_form::node::{NodeData, NodeType};
-use extensive_form::backward::backward_induction;
 
-// Build a simple Ultimatum game tree
-let mut tree = GameTree::new("Ultimatum");
-// ... add nodes and solve via backward induction
+let mut tree = GameTree::new("Entry");
+let entrant = tree.add_decision(0, "Entrant");
+let out = tree.add_terminal(vec![0.0, 2.0], "Out");
+let incumbent = tree.add_decision(1, "Incumbent");
+let fight = tree.add_terminal(vec![-1.0, -1.0], "Fight");
+let share = tree.add_terminal(vec![1.0, 1.0], "Share");
+tree.add_action(entrant, "Stay out", out);
+tree.add_action(entrant, "Enter", incumbent);
+tree.add_action(incumbent, "Fight", fight);
+tree.add_action(incumbent, "Share", share);
+
+let result = backward_induction(&tree).unwrap();
+assert_eq!(equilibrium_actions(&tree, &result), ["Enter", "Share"]);
 ```
+
+A tree that is not a tree, or a payoff that is not finite, gives an error.
 
 ## License
 
-MIT OR Apache-2.0
+MIT

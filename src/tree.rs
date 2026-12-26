@@ -1,7 +1,7 @@
 //! Game tree construction and traversal.
 
-use crate::node::{NodeData, NodeId, Payoff, PlayerId};
-use std::collections::HashMap;
+use crate::node::{NodeData, NodeId, NodeType, Payoff, PlayerId};
+use std::collections::{HashMap, HashSet};
 
 /// A game tree representing an extensive-form game.
 #[derive(Clone, Debug)]
@@ -79,7 +79,16 @@ impl GameTree {
     }
 
     /// Add an action from parent to child with a label.
-    pub fn add_action(&mut self, parent: NodeId, action: &str, child: NodeId) {
+    ///
+    /// Returns false, and changes nothing, if either node is missing, the
+    /// parent is terminal, the two are the same, or the child already has a
+    /// parent.
+    pub fn add_action(&mut self, parent: NodeId, action: &str, child: NodeId) -> bool {
+        let parent_ok = self.nodes.get(&parent).is_some_and(|n| !n.is_terminal());
+        let child_ok = self.nodes.get(&child).is_some_and(|n| n.parent.is_none());
+        if !parent_ok || !child_ok || parent == child {
+            return false;
+        }
         if let Some(node) = self.nodes.get_mut(&parent) {
             node.actions.push(action.to_string());
             node.children.push(child);
@@ -88,6 +97,64 @@ impl GameTree {
             child_node.parent = Some(parent);
             child_node.incoming_action = Some(action.to_string());
         }
+        true
+    }
+
+    /// Check that the nodes under the root form a finite game, and return
+    /// them with every child before its parent.
+    pub fn post_order(&self) -> Result<Vec<NodeId>, String> {
+        let root = self.root.ok_or("the tree has no root")?;
+        let mut order = Vec::new();
+        let mut seen = HashSet::new();
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                return Err(format!("node {id} is reached twice, so this is not a tree"));
+            }
+            let node = self
+                .nodes
+                .get(&id)
+                .ok_or_else(|| format!("node {id} not found"))?;
+            let n = node.children.len();
+            if node.actions.len() != n {
+                return Err(format!("node {id}: actions and children differ in number"));
+            }
+            match &node.node_type {
+                NodeType::Terminal { payoffs } => {
+                    if n != 0 {
+                        return Err(format!("terminal node {id} has children"));
+                    }
+                    if payoffs.len() != self.num_players || !payoffs.iter().all(|x| x.is_finite()) {
+                        return Err(format!(
+                            "terminal node {id} needs one finite payoff per player"
+                        ));
+                    }
+                }
+                NodeType::Decision { player } => {
+                    if n == 0 || *player >= self.num_players {
+                        return Err(format!(
+                            "decision node {id} has no action or no such player"
+                        ));
+                    }
+                }
+                NodeType::Chance { probabilities } => {
+                    let sum: f64 = probabilities.iter().sum();
+                    if n == 0
+                        || probabilities.len() != n
+                        || !probabilities.iter().all(|p| (0.0..=1.0).contains(p))
+                        || (sum - 1.0).abs() > 1e-9
+                    {
+                        return Err(format!(
+                            "chance node {id} needs one probability per child, summing to 1"
+                        ));
+                    }
+                }
+            }
+            order.push(id);
+            stack.extend(&node.children);
+        }
+        order.reverse();
+        Ok(order)
     }
 
     /// Get a node by ID.
@@ -111,11 +178,12 @@ impl GameTree {
         let mut current = id;
         while let Some(node) = self.nodes.get(&current) {
             match node.parent {
-                Some(p) => {
+                // A parent loop made by hand stops at the node count.
+                Some(p) if depth < self.nodes.len() => {
                     depth += 1;
                     current = p;
                 }
-                None => break,
+                _ => break,
             }
         }
         depth
@@ -127,11 +195,11 @@ impl GameTree {
         let mut current = id;
         while let Some(node) = self.nodes.get(&current) {
             match node.parent {
-                Some(p) => {
+                Some(p) if path.len() <= self.nodes.len() => {
                     path.push(p);
                     current = p;
                 }
-                None => break,
+                _ => break,
             }
         }
         path.reverse();
@@ -175,51 +243,48 @@ impl GameTree {
         tree
     }
 
-    /// Build a Centipede game with `n` rounds.
-    pub fn centipede_game(n: usize, pot: Payoff, growth: Payoff) -> Self {
-        let mut tree = Self::new("Centipede Game");
-        tree.num_players = 2;
-
-        let root = tree.add_decision(0, "P1 Turn 1");
-        Self::build_centipede(&mut tree, root, n, pot, growth, 0);
-        tree
-    }
-
-    fn build_centipede(
-        tree: &mut Self,
-        current: NodeId,
-        rounds_left: usize,
-        pot: Payoff,
-        growth: Payoff,
-        round: usize,
-    ) {
-        let player = round % 2;
-        let take_share = if player == 0 { 0.7 } else { 0.3 };
-        let pass_pot = pot + growth;
-
-        // Take action
-        let t_take = tree.add_terminal(
-            vec![pot * take_share, pot * (1.0 - take_share)],
-            &format!("P{} Takes", player),
-        );
-        tree.add_action(current, "Take", t_take);
-
-        // Pass action
-        if rounds_left > 1 {
-            let next =
-                tree.add_decision(1 - player, &format!("P{} Turn {}", 1 - player, round + 2));
-            tree.add_action(current, "Pass", next);
-            Self::build_centipede(tree, next, rounds_left - 1, pass_pot, growth, round + 1);
-        } else {
-            // Final round: forced split
-            let t_end = tree.add_terminal(
-                vec![pass_pot * 0.5, pass_pot * 0.5],
-                "Game Ends Cooperatively",
-            );
-            tree.add_action(current, "Pass", t_end);
+    /// Build a Centipede game with `n` rounds. `None` unless `n` is from 1 to
+    /// [`MAX_ROUNDS`].
+    pub fn centipede_game(n: usize, pot: Payoff, growth: Payoff) -> Option<Self> {
+        if !(1..=MAX_ROUNDS).contains(&n) {
+            return None;
         }
+        let mut tree = Self::new("Centipede Game");
+
+        let mut current = tree.add_decision(0, "P1 Turn 1");
+        let mut pot = pot;
+        for round in 0..n {
+            let player = round % 2;
+            let take_share = if player == 0 { 0.7 } else { 0.3 };
+            let pass_pot = pot + growth;
+
+            let t_take = tree.add_terminal(
+                vec![pot * take_share, pot * (1.0 - take_share)],
+                &format!("P{} Takes", player),
+            );
+            tree.add_action(current, "Take", t_take);
+
+            if round + 1 < n {
+                let next =
+                    tree.add_decision(1 - player, &format!("P{} Turn {}", 1 - player, round + 2));
+                tree.add_action(current, "Pass", next);
+                current = next;
+            } else {
+                // Final round: forced split
+                let t_end = tree.add_terminal(
+                    vec![pass_pot * 0.5, pass_pot * 0.5],
+                    "Game Ends Cooperatively",
+                );
+                tree.add_action(current, "Pass", t_end);
+            }
+            pot = pass_pot;
+        }
+        Some(tree)
     }
 }
+
+/// The most rounds [`GameTree::centipede_game`] builds.
+pub const MAX_ROUNDS: usize = 100_000;
 
 #[cfg(test)]
 mod tests {
@@ -253,7 +318,7 @@ mod tests {
 
     #[test]
     fn test_centipede_game() {
-        let tree = GameTree::centipede_game(3, 1.0, 1.0);
+        let tree = GameTree::centipede_game(3, 1.0, 1.0).unwrap();
         assert!(tree.node_count() > 3);
         assert!(tree.terminals().len() >= 3);
     }
