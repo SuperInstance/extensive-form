@@ -206,7 +206,8 @@ impl GameTree {
 
         // Pass action
         if rounds_left > 1 {
-            let next = tree.add_decision(1 - player, &format!("P{} Turn {}", 1 - player, round + 2));
+            let next =
+                tree.add_decision(1 - player, &format!("P{} Turn {}", 1 - player, round + 2));
             tree.add_action(current, "Pass", next);
             Self::build_centipede(tree, next, rounds_left - 1, pass_pot, growth, round + 1);
         } else {

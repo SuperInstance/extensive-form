@@ -33,12 +33,7 @@ impl InformationStructure {
     }
 
     /// Add an information set.
-    pub fn add_set(
-        &mut self,
-        player: usize,
-        nodes: Vec<NodeId>,
-        actions: Vec<String>,
-    ) -> usize {
+    pub fn add_set(&mut self, player: usize, nodes: Vec<NodeId>, actions: Vec<String>) -> usize {
         let id = self.sets.len();
         for &node in &nodes {
             self.node_to_set.insert(node, id);
@@ -76,14 +71,16 @@ impl InformationStructure {
             // Check all nodes exist and belong to same player
             let mut player = None;
             for &nid in &info_set.nodes {
-                let node = tree.get_node(nid)
+                let node = tree
+                    .get_node(nid)
                     .ok_or_else(|| format!("Node {} not found", nid))?;
                 match player {
                     None => player = Some(node.player()),
                     Some(p) => {
                         if node.player() != p {
                             return Err(format!(
-                                "Info set {} has nodes with different players", info_set.id
+                                "Info set {} has nodes with different players",
+                                info_set.id
                             ));
                         }
                     }
@@ -96,7 +93,9 @@ impl InformationStructure {
                 if node.actions.len() != info_set.actions.len() {
                     return Err(format!(
                         "Node {} has {} actions but info set has {}",
-                        nid, node.actions.len(), info_set.actions.len()
+                        nid,
+                        node.actions.len(),
+                        info_set.actions.len()
                     ));
                 }
             }
@@ -108,7 +107,10 @@ impl InformationStructure {
 /// Build a simultaneous-move game as an extensive-form game with information sets.
 ///
 /// Player 0 moves first, but player 1 cannot observe the move (they are in one info set).
-pub fn simultaneous_game_info_sets(n_actions_p0: usize, n_actions_p1: usize) -> InformationStructure {
+pub fn simultaneous_game_info_sets(
+    n_actions_p0: usize,
+    n_actions_p1: usize,
+) -> InformationStructure {
     let mut info = InformationStructure::new();
     // All P1 decision nodes go in one information set
     let p1_nodes: Vec<NodeId> = (1..=n_actions_p0).collect();

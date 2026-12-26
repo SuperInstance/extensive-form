@@ -74,11 +74,7 @@ pub fn is_subgame_perfect(tree: &GameTree, strategy: &Strategy) -> bool {
     true
 }
 
-fn is_nash_in_subgame(
-    _tree: &GameTree,
-    _nodes: &[NodeId],
-    _strategy: &Strategy,
-) -> bool {
+fn is_nash_in_subgame(_tree: &GameTree, _nodes: &[NodeId], _strategy: &Strategy) -> bool {
     // For perfect information games solved via backward induction,
     // the result is always SPE. This is a structural check.
     // A full implementation would check unilateral deviations.
