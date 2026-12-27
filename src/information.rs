@@ -1,6 +1,6 @@
 //! Information sets for modeling imperfect information.
 
-use crate::node::NodeId;
+use crate::node::{NodeId, NodeType};
 use crate::tree::GameTree;
 use std::collections::HashMap;
 
@@ -33,12 +33,7 @@ impl InformationStructure {
     }
 
     /// Add an information set.
-    pub fn add_set(
-        &mut self,
-        player: usize,
-        nodes: Vec<NodeId>,
-        actions: Vec<String>,
-    ) -> usize {
+    pub fn add_set(&mut self, player: usize, nodes: Vec<NodeId>, actions: Vec<String>) -> usize {
         let id = self.sets.len();
         for &node in &nodes {
             self.node_to_set.insert(node, id);
@@ -54,7 +49,9 @@ impl InformationStructure {
 
     /// Get the information set for a node.
     pub fn set_for_node(&self, node: NodeId) -> Option<&InformationSet> {
-        self.node_to_set.get(&node).map(|&id| &self.sets[id])
+        self.node_to_set
+            .get(&node)
+            .and_then(|&id| self.sets.get(id))
     }
 
     /// Check if two nodes are in the same information set.
@@ -68,35 +65,35 @@ impl InformationStructure {
     /// Validate that an information structure is consistent with a game tree.
     ///
     /// Checks that:
-    /// - All nodes in a set belong to the same player
-    /// - All nodes in a set have the same number of actions
-    /// - No node appears in multiple sets
+    /// - Every listed node is a decision node of the set's player
+    /// - It has the same number of actions as the set
+    /// - No node appears twice
     pub fn validate(&self, tree: &GameTree) -> Result<(), String> {
+        let mut seen = std::collections::HashSet::new();
         for info_set in &self.sets {
-            // Check all nodes exist and belong to same player
-            let mut player = None;
             for &nid in &info_set.nodes {
-                let node = tree.get_node(nid)
+                let node = tree
+                    .get_node(nid)
                     .ok_or_else(|| format!("Node {} not found", nid))?;
-                match player {
-                    None => player = Some(node.player()),
-                    Some(p) => {
-                        if node.player() != p {
-                            return Err(format!(
-                                "Info set {} has nodes with different players", info_set.id
-                            ));
-                        }
-                    }
+                if !seen.insert(nid) {
+                    return Err(format!("Node {} is listed twice", nid));
                 }
-            }
-
-            // Check action counts match
-            for &nid in &info_set.nodes {
-                let node = tree.get_node(nid).unwrap();
+                if node.node_type
+                    != (NodeType::Decision {
+                        player: info_set.player,
+                    })
+                {
+                    return Err(format!(
+                        "Node {} is not a decision of player {}",
+                        nid, info_set.player
+                    ));
+                }
                 if node.actions.len() != info_set.actions.len() {
                     return Err(format!(
                         "Node {} has {} actions but info set has {}",
-                        nid, node.actions.len(), info_set.actions.len()
+                        nid,
+                        node.actions.len(),
+                        info_set.actions.len()
                     ));
                 }
             }
@@ -105,16 +102,23 @@ impl InformationStructure {
     }
 }
 
-/// Build a simultaneous-move game as an extensive-form game with information sets.
+/// The information set of a simultaneous move: player 1 cannot see which of
+/// player 0's actions was taken.
 ///
-/// Player 0 moves first, but player 1 cannot observe the move (they are in one info set).
-pub fn simultaneous_game_info_sets(n_actions_p0: usize, n_actions_p1: usize) -> InformationStructure {
+/// It assumes player 1's nodes have ids `1..=n_actions_p0`, as when they are
+/// added right after the root. `None` if either count is over 1000.
+pub fn simultaneous_game_info_sets(
+    n_actions_p0: usize,
+    n_actions_p1: usize,
+) -> Option<InformationStructure> {
+    if n_actions_p0 > 1000 || n_actions_p1 > 1000 {
+        return None;
+    }
     let mut info = InformationStructure::new();
-    // All P1 decision nodes go in one information set
     let p1_nodes: Vec<NodeId> = (1..=n_actions_p0).collect();
     let p1_actions: Vec<String> = (0..n_actions_p1).map(|i| format!("A{}", i)).collect();
     info.add_set(1, p1_nodes, p1_actions);
-    info
+    Some(info)
 }
 
 #[cfg(test)]
