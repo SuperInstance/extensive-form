@@ -11,4 +11,6 @@ categories = ["mathematics", "science"]
 readme = "README.md"
 exclude = ["AGENT.md", "CLAUDE.md", "memory/", "target/"]
 
+homepage = "https://github.com/SuperInstance/extensive-form"
+documentation = "https://docs.rs/extensive-form"
 [dependencies]
